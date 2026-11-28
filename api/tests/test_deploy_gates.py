@@ -115,6 +115,13 @@ def test_api_runtime_stage_removes_pip_and_setuptools_and_upgrades_zlib() -> Non
     assert "--only-upgrade zlib1g" in runtime
 
 
+def test_api_runtime_uses_system_ca_bundle_for_httpx() -> None:
+    runtime = (REPO / "api" / "Dockerfile").read_text().split("AS runtime", 1)[1]
+    assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in runtime
+    assert "COPY certs/andrea-ca.crt /usr/local/share/ca-certificates/andrea-ca.crt" in runtime
+    assert "RUN update-ca-certificates" in runtime
+
+
 def test_trivyignore_entries_each_have_a_reason_and_a_valid_id() -> None:
     if not TRIVYIGNORE.exists():
         pytest.skip("no suppressions")

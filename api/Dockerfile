@@ -31,6 +31,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY certs/andrea-ca.crt /usr/local/share/ca-certificates/andrea-ca.crt
 RUN update-ca-certificates
 
+# HTTPX otherwise uses certifi, which does not include the local DPI CA.
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+
 WORKDIR /app
 COPY --from=builder /wheels /wheels
 COPY --from=builder /build/requirements.lock /tmp/requirements.lock
