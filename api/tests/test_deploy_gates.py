@@ -6,10 +6,12 @@ loosens a gate fails here before it reaches a pipeline.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -120,6 +122,29 @@ def test_api_runtime_uses_system_ca_bundle_for_httpx() -> None:
     assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in runtime
     assert "COPY certs/andrea-ca.crt /usr/local/share/ca-certificates/andrea-ca.crt" in runtime
     assert "RUN update-ca-certificates" in runtime
+
+
+@pytest.mark.parametrize("context", ["api", "web"])
+def test_build_context_uses_approved_dpi_ca(context: str) -> None:
+    ca = REPO / context / "certs" / "andrea-ca.crt"
+    assert ca.is_file()
+    fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(ca.read_text())).hexdigest()
+    assert fingerprint == "587938122d0e3662d6839d88cd20a60f2bec7e8cb91cd2be299d16c949027d37"
+
+
+def test_api_builder_uses_system_ca_bundle_for_pip_download() -> None:
+    builder = (REPO / "api" / "Dockerfile").read_text().split("AS runtime", 1)[0]
+    assert "COPY certs/andrea-ca.crt /usr/local/share/ca-certificates/andrea-ca.crt" in builder
+    assert "RUN update-ca-certificates" in builder
+    assert "PIP_CERT=/etc/ssl/certs/ca-certificates.crt pip download" in builder
+
+
+def test_web_deps_extend_node_trust_for_npm_ci() -> None:
+    dockerfile = (REPO / "web" / "Dockerfile").read_text()
+    deps, later = dockerfile.split("AS builder", 1)
+    assert "--mount=type=bind,source=certs/andrea-ca.crt,target=/tmp/andrea-ca.crt" in deps
+    assert "NODE_EXTRA_CA_CERTS=/tmp/andrea-ca.crt npm ci" in deps
+    assert "NODE_EXTRA_CA_CERTS" not in later
 
 
 def test_trivyignore_entries_each_have_a_reason_and_a_valid_id() -> None:

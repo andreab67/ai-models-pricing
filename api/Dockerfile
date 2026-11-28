@@ -6,10 +6,15 @@ ENV PIP_NO_CACHE_DIR=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# Include the DPI root alongside Debian's public roots for PyPI downloads.
+COPY certs/andrea-ca.crt /usr/local/share/ca-certificates/andrea-ca.crt
+RUN update-ca-certificates
+
 WORKDIR /build
 # Download only upstream wheels verified by the committed Python 3.14 lock.
 COPY requirements.lock ./
-RUN pip download --only-binary=:all: --require-hashes --dest /wheels -r requirements.lock
+RUN PIP_CERT=/etc/ssl/certs/ca-certificates.crt pip download \
+    --only-binary=:all: --require-hashes --dest /wheels -r requirements.lock
 
 # --------------------------------------------------------------------------
 FROM python:3.14-slim@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f AS runtime
