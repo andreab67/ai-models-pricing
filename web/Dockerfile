@@ -33,6 +33,15 @@ COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 COPY --from=builder --chown=node:node /app/public ./public
 
+# Refresh only the Alpine runtime packages flagged by the deployed-image scan.
+# Install fixed versions while retaining the pinned Node base and Alpine branch.
+RUN --mount=type=bind,source=certs/andrea-ca.crt,target=/tmp/andrea-ca.crt \
+    cat /etc/ssl/certs/ca-certificates.crt /tmp/andrea-ca.crt > /tmp/apk-ca.pem \
+    && SSL_CERT_FILE=/tmp/apk-ca.pem apk add --no-cache --upgrade \
+        'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+        'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
+    && rm -f /tmp/apk-ca.pem
+
 # The runner only executes `node server.js`. The base image's npm, corepack
 # and yarn (and their bundled dependencies) are never run here but are scanned
 # by trivy, so drop them: the deploy gate then reports only what actually ships.
