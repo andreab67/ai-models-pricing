@@ -24,12 +24,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 # UID/GID 1000 matches the pods' securityContext (runAsUser/runAsGroup 1000).
-# Pick up Debian security fixes for zlib, Zstandard, OpenSSL and glibc when
+# Pick up Debian security fixes for zlib, Zstandard, OpenSSL, glibc and shadow when
 # the pinned base image predates them (Trivy blocks HIGH findings with fixes).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl ca-certificates \
     && apt-get install -y --only-upgrade zlib1g libzstd1 \
-        libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
+        libssl3t64 openssl openssl-provider-legacy libc6 libc-bin login.defs passwd \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 app \
     && useradd --uid 1000 --gid 1000 --no-create-home --home-dir /app app

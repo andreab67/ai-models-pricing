@@ -11,7 +11,7 @@ paths:
   - "**/*.mjs"
   - "**/*.cjs"
 ---
-<!-- master: ai-code-review/rules/code-evidence.md; do not edit generated copies @ 1b9aa6c38b6e -->
+<!-- master: ai-code-review/rules/code-evidence.md; do not edit generated copies @ a4a08d95e6a4 -->
 
 ## Test behavior through meaningful dependency seams
 Keep the behavior under test real. For deterministic tests, stub a narrow external effect (network, clock, filesystem, process) instead of the whole module under test. Use existing seams; do not add an interface for every helper. Module mocks are allowed when a narrower supported seam is unavailable and real behavior still runs.
@@ -465,3 +465,107 @@ return verified_findings[:1]
 return distinct_in_scope(verified_findings, assigned_scope)
 ```
 <!-- src: transport, runtime, preflight, ownership and metric-evidence review misses, 2026-10-31 -->
+
+## Retrospective: a Unicode fingerprint review miss
+
+Before reporting configuration drift, compare parsed values and use the same byte encoding and JSON serialization on both observations. Equal non-ASCII values can hash differently solely because one serializer escapes Unicode. Preserve the existing fingerprint contract; do not silently change its field selection, separators, encoding or normalization.
+
+    # bad: different serializers manufacture a mismatch for equal parsed values
+    baseline = sha256(json.dumps(baseline_config, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    current = sha256(json.dumps(current_config, sort_keys=True).encode()).hexdigest()
+    assert baseline == current
+
+    # good: reuse the project's established fingerprint contract on both values
+    assert config_fingerprint(baseline_config) == config_fingerprint(current_config)
+
+Keep the original evidence and report a serialization mismatch separately from an actual resource change. In the reviewed TradeStation ConfigMap example, parsed contents matched; the differing hashes did not represent live drift.
+
+## Retrospective: sanitize the HTTP library's own logs
+
+Sanitizing application log fields does not sanitize INFO records emitted by the installed HTTP library. In the reviewed webhook and provider paths, HTTPX logged request URLs with query credentials through its own logger. Do not rely on application-level redaction alone; test captured logs with the real installed client and a deterministic transport, then configure the dependency logger at a safe level.
+
+    # bad: the application event itself records the credential-bearing URL
+    log.info("chain_webhook_pushed", url=_settings.chain_webhook_url)
+
+    # good: application logs use reviewed scheme/host/port fields only
+    log.info("chain_webhook_pushed", **destination)
+    # keep URL-bearing dependency logs out of normal application logs too
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+The saved MockTransport checks captured webhook and provider logs and found no query secret in those exercised paths. This is bounded evidence for those configured loggers and paths, not proof about every transport or third-party logger.
+
+## Retrospective: scope scanner exceptions around verified metadata
+
+A reviewed source-inventory file contains high-entropy SHA-256 metadata, which can match a generic secret rule. Exempt only the reviewed rule, exact path and exact digest-shaped lines, and retain an independent test that recomputes each digest from the source bytes. A scanner allowlist alone cannot distinguish a legitimate digest from an arbitrary 64-hex value in that slot.
+
+    # before: the reviewed hashes trigger the scanner's generic-api-key rule
+    "lambda/shared/stripe-key.ts": "<64-hex SHA-256 of source bytes>"
+
+    # good: the exception is conjunctive and line-scoped
+    [[allowlists]]
+      targetRules = ["generic-api-key"]
+      condition = "AND"
+      paths = ['''^infra/lambda-source-inventory\.json$''']
+      regexTarget = "line"
+      regexes = ['''^\s*"lambda/shared/(stripe-key|edge-secret|unsubscribe-token)\.ts": "[0-9a-f]{64}",?\s*$''', '''^\s*"lambda/stripe-webhook/ai-script-token-email\.ts": "[0-9a-f]{64}",?\s*$''']
+
+The saved scanner run preserved ten findings before the repair. Afterward, exact-path and fixture checks passed; an API-key canary and a matching digest line in another file still triggered findings. Separate source-hash checks rejected changed and random digest values in the inventory. The exception remains limited to the reviewed line shape and tested invariant.
+
+## Retrospective: treat absent and null API collections deliberately
+
+An API may represent an optional collection as absent, null or an empty list. A loop with an empty-list default handles absence but still raises when the key is present with null. Normalize only the collection forms allowed by the API, and reject other types instead of silently converting malformed input to empty data.
+
+    # bad: a present null value is still iterated
+    for endpoint in slice_data.get("endpoints", []):
+        collect(endpoint)
+
+    # good: explicitly accept absent/null/array and reject other forms
+    for endpoint in _array(slice_data.get("endpoints"), "EndpointSlice.endpoints", dict, optional=True):
+        collect(endpoint)
+
+The saved R13 run failed on an actual endpoints:null response. The next run exposed the same boundary for ports:null; the R15 regression fixture came from the full server-dry-run payload containing both null fields. It drives the actual helper and collector, tests absent/null/empty collections and malformed types, and confirms no phase-B approval or diagnostic run on invalid input. This records a parser repair, not a successful production canary.
+
+## Retrospective: check host prerequisites before rollout mutation
+
+A deployment that discovers a missing service group or an insecure secret-file mode only after replacing its rollback snapshot has already changed host state. Check required host metadata before the first live mutation, and keep tests asserting that failure leaves application files, dependencies, snapshot and service untouched.
+
+    # before: the existing flow replaces the rollback snapshot here
+    snapshot_current
+
+    # good: fail before snapshot replacement or application mutation
+    getent group vpsctl >/dev/null || fail "Dedicated vpsctl group is required before rollout"
+    if [ -f "$DIR/.env" ] && [ "$(stat -c %a "$DIR/.env")" != 600 ]; then
+      fail "The existing .env must have mode 0600 before rollout"
+    fi
+    snapshot_current
+
+The saved RED cases showed both checks were previously bypassed; repaired deployment tests passed with assertions that no snapshot, dependency invocation, file replacement or restart occurred on failure. This evidence covers pre-mutation guards. Validate a running proxy separately; copied files and configuration syntax checks do not establish that it loaded the intended configuration.
+
+## Retrospective: match Python collection to the pinned runtime
+
+A pinned Python 3.14.4 run failed to import a bare sibling module during test collection. An import path available on a workstation need not exist in the CI runtime. Run the environment-sensitive collection in the exact pinned image, with the intended module directory explicit.
+
+    # bad: rely on an ambient import path for this bare-module test
+    python -m coverage run -m pytest scripts/agents/test_stale_branch_report.py
+
+    # good: declare the module directory and isolate the collection
+    PYTHONPATH="$ROOT/scripts/agents:$PYTHONPATH" python -m coverage run -m pytest scripts/agents/test_stale_branch_report.py
+
+The retained failure log and corrected run establish this import-path repair; the corrected collection passed five tests and combined its coverage. They do not establish behavior for a different dependency or test selection.
+
+## Review example: a missing tool must fail a security gate
+
+The retained source turned a Git enumeration exception into a skipped secret scan. Treat inability to enumerate the intended source as a gate failure, and provision the required tool in the CI environment.
+
+    # bad: the Git exception handler silently skips a security check
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        pytest.skip("git is unavailable; the secret scan runs in CI only")
+
+    # good: the same exception fails the gate
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        pytest.fail("Git tracked-file enumeration failed; refusing to skip the secret scan")
+
+The current pinned-image full suite passed with Git installed. Coverage of this file is deduced from the matching source and full-suite command. A separate network-isolated run of the actual test with Git unavailable produced three required scan failures, two passing allowlist checks, and zero skips. The fixture verifies the fail-closed behavior.
+
+<!-- src: verified Wave 5 review retrospectives; exact source and evidence bindings retained in the delivery evidence, 2026-11-13 -->
