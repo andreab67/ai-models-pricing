@@ -29,6 +29,8 @@ _PROJECT_PAGE_SIZE = 100
 _MAX_PROJECT_PAGES = 50
 _MAX_DAYS_IN_MONTH = 31
 _UPSTREAM_TIMEOUT_SECONDS = 6
+# Keep the project and cost deadlines together below the web proxy's 20s deadline.
+_COSTS_TIMEOUT_SECONDS = 12
 _CACHE_TTL_SECONDS = 300
 _MAX_TIMESTAMP = 253_402_300_799  # Last whole second representable by datetime.
 
@@ -133,7 +135,7 @@ async def _project_costs(
     seen_cursors: set[str] = set()
 
     for _ in range(_MAX_DAYS_IN_MONTH):
-        response = await client.get("costs", params=params)
+        response = await client.get("costs", params=params, timeout=_COSTS_TIMEOUT_SECONDS)
         response.raise_for_status()
         page = _Page[_CostBucket].model_validate_json(response.content)
         for bucket in page.data:
@@ -285,7 +287,7 @@ async def get_projects(admin_key: str) -> OpenAIProjectsResponse:
             raise OpenAIAccountUnavailable from exc
 
         try:
-            async with asyncio.timeout(_UPSTREAM_TIMEOUT_SECONDS):
+            async with asyncio.timeout(_COSTS_TIMEOUT_SECONDS):
                 costs = await _project_costs(client, month_start, now)
             total_spend = math.fsum(costs.values())
         except (*_UPSTREAM_ERRORS, OverflowError) as exc:

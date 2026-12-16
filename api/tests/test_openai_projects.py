@@ -87,6 +87,7 @@ async def test_projects_join_paginated_utc_month_to_date_costs_and_cache(app):
         base_costs = mock.get(f"{UPSTREAM}/costs")
 
         def respond_to_costs(outgoing):
+            assert outgoing.extensions["timeout"]["read"] == 12.0
             assert outgoing.url.params.get_list("group_by[]") == ["project_id"]
             assert outgoing.url.params["bucket_width"] == "1d"
             assert outgoing.url.params["limit"] == "31"
